@@ -1,192 +1,192 @@
-# Product & Product Details Management API
+# Product & Product Details API
 
-A modular **Node.js (ESM) + Express + PostgreSQL (NeonDB)** REST API built with raw parameterized SQL queries (`pg`).  
-The project follows a clean, layered modular architecture (`interface`, `route`, `controller`, `service`) with a 1-to-1 relational schema between `products` and `product_details`, local request logging, centralized error handling, and Vercel serverless deployment support.
+A lightweight, production-ready REST API for managing a product catalog and its 1-to-1 specifications. Built with **Node.js (ESM)**, **Express**, and **PostgreSQL on NeonDB**, it skips heavy ORMs in favor of clean, parameterized raw SQL queries wrapped in a modular architecture.
+
+Whether you're running it locally during development or deploying it serverless on Vercel, the project keeps database initialization, request logging, and error handling predictable and easy to follow.
+
+---
+
+## Why This Structure?
+
+Each feature lives inside its own self-contained module (`interface`, `route`, `controller`, `service`) under `src/modules/`:
+
+- **Interfaces** define clear payload shapes and extract only expected fields from incoming requests.
+- **Routes** wire HTTP paths and methods directly to controller handlers.
+- **Controllers** validate input, coordinate service calls, and return consistent JSON responses through `sendResponse`.
+- **Services** talk directly to PostgreSQL with parameterized SQL (`$1, $2, ...`)—keeping query logic isolated and easy to reason about.
+
+---
+
+## Core Features
+
+- **Full Product CRUD:** Create, list, fetch by ID, partially update, and delete products with clean HTTP status codes (`200`, `201`, `400`, `404`, `409`).
+- **Safe Partial Updates:** Uses PostgreSQL `COALESCE` paired with JavaScript nullish coalescing (`?? null`) so `PUT` requests only overwrite fields you actually send—preserving values like `0` or `false` while refreshing `updated_at`.
+- **Relational Integrity (1-to-1):** `product_details` enforces a unique foreign key reference to `products(id)` with `ON DELETE CASCADE`, and explicitly verifies that the parent product exists before inserting.
+- **NeonDB Ready:** Automatically configures SSL for Neon connection strings, creates the `public` schema and tables on startup via `initDB()`, and handles idle connection closures gracefully.
+- **Vercel Serverless Support:** Ships with `vercel.json` and a cold-start-aware `api/index.js` entrypoint, plus environment-aware request logging (`logger.txt` locally, `console.log` on Vercel).
 
 ---
 
 ## Tech Stack
 
-- **Runtime:** Node.js (`"type": "module"`, ES Modules)
-- **Framework:** Express (`^4.21.2`)
-- **Database:** PostgreSQL on NeonDB via `pg` (`^8.13.3`)
-- **Configuration & Middleware:** `dotenv` (`^16.4.7`), `cors` (`^2.8.5`)
-- **Neon Tooling:** `@neon/config` (`^1.14.17`), `@neon/env` (`^2.1.20`)
-- **Deployment:** Vercel Serverless (`@vercel/node` via `vercel.json` + `api/index.js`)
+- **Runtime:** Node.js (ES Modules)
+- **Web Framework:** Express (`4.x`)
+- **Database:** PostgreSQL (NeonDB) via `pg` (`Pool`)
+- **Utilities & Middleware:** `dotenv`, `cors`, custom request logger & global error handler
+- **Deployment:** Vercel (`@vercel/node`)
 
 ---
 
-## Project Structure
+## Project Layout
 
 ```text
 product/
 ├── api/
-│   └── index.js                          # Vercel serverless entrypoint (lazy initDB + Express handler)
+│   └── index.js                       # Vercel serverless handler (runs initDB once per cold start)
 ├── src/
-│   ├── app.js                            # Express app setup, middleware, routes, 404 & error handlers
-│   ├── server.js                         # Local server startup (initDB + app.listen)
+│   ├── app.js                         # Express setup, middleware, routes, and error handling
+│   ├── server.js                      # Local HTTP server entrypoint
 │   ├── config/
-│   │   └── config.js                     # Loads .env variables (PORT, DB_URL/DATABASE_URL, JWT secrets)
+│   │   └── config.js                  # Environment variable loader
 │   ├── db/
-│   │   └── index.js                      # pg Pool config (NeonDB SSL), pool error handler, and initDB()
+│   │   └── index.js                   # pg Pool configuration and initDB() schema setup
 │   ├── middleware/
-│   │   ├── globalErrorHandler.js         # Express error-handling middleware using sendResponse
-│   │   └── logger.js                     # Logs requests to logger.txt locally or console on Vercel
+│   │   ├── logger.js                  # Request logger (file locally, stdout on Vercel)
+│   │   └── globalErrorHandler.js      # Centralized fallback error handler
 │   ├── modules/
-│   │   ├── products/
-│   │   │   ├── product.interface.js      # JSDoc typedefs & payload extractors for products
-│   │   │   ├── product.service.js        # Raw SQL CRUD queries for products
-│   │   │   ├── product.controller.js     # HTTP handlers, validation, and 404/409 handling
-│   │   │   └── product.route.js          # Express router mounted at /api/v1/products
-│   │   └── productDetails/
-│   │       ├── productDetails.interface.js  # JSDoc typedefs & payload extractor for product_details
-│   │       ├── productDetails.service.js    # Raw SQL queries with product existence validation
-│   │       ├── productDetails.controller.js # HTTP handlers and error responses
-│   │       └── productDetails.route.js      # Express router mounted at /api/v1/product-details
+│   │   ├── products/                  # Product CRUD module (interface, route, controller, service)
+│   │   └── productDetails/            # 1-to-1 Product Details module
 │   └── utils/
-│       └── sendResponse.js               # Standardized JSON response helper
-├── .env.example                          # Environment variable template
-├── .gitignore
-├── neon.ts                               # Neon configuration file
+│       └── sendResponse.js            # Consistent JSON response helper
+├── .env.example                       # Sample environment variables
 ├── package.json
-└── vercel.json                           # Routes all incoming requests to /api/index.js
+└── vercel.json                        # Vercel rewrite configuration
 ```
 
 ---
 
-## Database Schema (`initDB`)
+## Database Schema
 
-`initDB()` in `src/db/index.js` ensures the `public` schema exists (`CREATE SCHEMA IF NOT EXISTS public;`) and creates both tables with `CREATE TABLE IF NOT EXISTS`:
+When the server starts, `initDB()` in `src/db/index.js` ensures the `public` schema exists and initializes two tables if they aren't already present:
 
-### 1. `products`
+### `products`
+Stores core inventory and pricing data:
+- `id` (`SERIAL PRIMARY KEY`)
+- `title` (`VARCHAR(255) NOT NULL`)
+- `sku` (`VARCHAR(100) UNIQUE NOT NULL`)
+- `price` (`NUMERIC NOT NULL`)
+- `stock` (`INT DEFAULT 0`)
+- `is_available` (`BOOLEAN DEFAULT true`)
+- `created_at` / `updated_at` (`TIMESTAMP DEFAULT NOW()`)
 
-| Column | Type & Constraints | Notes |
-| --- | --- | --- |
-| `id` | `SERIAL PRIMARY KEY` | Auto-incrementing identifier |
-| `title` | `VARCHAR(255) NOT NULL` | Product title |
-| `sku` | `VARCHAR(100) UNIQUE NOT NULL` | Unique Stock Keeping Unit |
-| `price` | `NUMERIC NOT NULL` | Product price |
-| `stock` | `INT DEFAULT 0` | Defaults to `0` when omitted |
-| `is_available` | `BOOLEAN DEFAULT true` | Defaults to `true` when omitted |
-| `created_at` | `TIMESTAMP DEFAULT NOW()` | Creation timestamp |
-| `updated_at` | `TIMESTAMP DEFAULT NOW()` | Last updated timestamp |
-
-### 2. `product_details` (1-to-1 with `products`)
-
-| Column | Type & Constraints | Notes |
-| --- | --- | --- |
-| `id` | `SERIAL PRIMARY KEY` | Auto-incrementing identifier |
-| `product_id` | `INT UNIQUE REFERENCES products(id) ON DELETE CASCADE` | Enforces 1-to-1 relation and cascades deletes |
-| `description` | `TEXT` | Optional product description |
-| `manufacturer` | `VARCHAR(255)` | Optional manufacturer name |
-| `warranty_months` | `INT` | Optional warranty duration in months |
-| `created_at` | `TIMESTAMP DEFAULT NOW()` | Creation timestamp |
-| `updated_at` | `TIMESTAMP DEFAULT NOW()` | Last updated timestamp |
-
-### NeonDB Connection Handling
-
-- `createPoolConfig()` in `src/db/index.js` reads `DB_URL` (or falls back to `DATABASE_URL`) and automatically enables `ssl: { rejectUnauthorized: false }` for remote hosts or `sslmode=require` URLs.
-- A `pool.on("error", ...)` listener prevents unhandled socket errors when Neon scales compute to zero and closes idle connections.
+### `product_details`
+Stores extended 1-to-1 specifications for a product:
+- `id` (`SERIAL PRIMARY KEY`)
+- `product_id` (`INT UNIQUE REFERENCES products(id) ON DELETE CASCADE`)
+- `description` (`TEXT`)
+- `manufacturer` (`VARCHAR(255)`)
+- `warranty_months` (`INT`)
+- `created_at` / `updated_at` (`TIMESTAMP DEFAULT NOW()`)
 
 ---
 
-## Response Format & Middleware
+## API Reference
 
-- **Standard Response (`src/utils/sendResponse.js`):**
-  Every module endpoint returns JSON in a consistent structure:
-  ```json
-  {
-    "success": true,
-    "message": "Product created!!",
-    "data": {},
-    "error": null
-  }
-  ```
-- **Request Logger (`src/middleware/logger.js`):**
-  Appends `Method`, `URL`, and timestamp to `logger.txt` in local environments, or writes to `console.log` when `process.env.VERCEL` is set (since Vercel's deployment filesystem is read-only).
-- **Global Error Handler (`src/middleware/globalErrorHandler.js`):**
-  Catches forwarded Express errors and responds using `sendResponse`.
+All responses follow a uniform JSON envelope:
 
----
-
-## API Endpoints
-
-Base URL (local): `http://localhost:8000`
+```json
+{
+  "success": true,
+  "message": "Product created!!",
+  "data": { ... }
+}
+```
 
 ### Health Check
 
-- **`GET /`** — Returns `{ "success": true, "message": "This is root route" }`.
+| Method | Endpoint | Description |
+| --- | --- | --- |
+| `GET` | `/` | Confirms the API is up and reachable |
 
 ### Products (`/api/v1/products`)
 
-1. **`POST /api/v1/products`** — Create a product
-   - **Required fields:** `title`, `sku`, `price` (`400` if missing).
-   - **Optional fields:** `stock` (defaults to `0` via `COALESCE($4, 0)`), `is_available` (defaults to `true` via `COALESCE($5, true)`).
-   - **SQL behavior:** Inserts row and returns it with `RETURNING *`.
-   - **Conflict:** Returns `409` if `sku` already exists (`23505`).
+| Method | Endpoint | Behavior |
+| --- | --- | --- |
+| `POST` | `/api/v1/products` | Creates a product (`title`, `sku`, `price` required) and returns it via `RETURNING *`. Returns `409` on duplicate `sku`. |
+| `GET` | `/api/v1/products` | Returns all products ordered by `id`. |
+| `GET` | `/api/v1/products/:id` | Fetches a single product; returns `404` (`"Product Not found!!"`) if `rowCount === 0`. |
+| `PUT` | `/api/v1/products/:id` | Partially updates provided fields using `COALESCE` and updates `updated_at = NOW()`. Returns `404` if not found. |
+| `DELETE` | `/api/v1/products/:id` | Deletes the product (and cascades to its details). Returns `404` if not found. |
 
-2. **`GET /api/v1/products`** — Get all products
-   - **SQL behavior:** `SELECT * FROM products ORDER BY id ASC`.
-
-3. **`GET /api/v1/products/:id`** — Get product by ID
-   - **SQL behavior:** `SELECT * FROM products WHERE id = $1`.
-   - **Not found:** When `rowCount === 0`, returns `404` with `"Product Not found!!"`.
-
-4. **`PUT /api/v1/products/:id`** — Partial or full update
-   - **SQL behavior:** Updates only provided fields using `COALESCE($n, column)` with `?? null` parameters, sets `updated_at = NOW()`, and returns the updated row via `RETURNING *`.
-   - **Not found:** When `rowCount === 0`, returns `404` with `"Product Not found!!"`.
-
-5. **`DELETE /api/v1/products/:id`** — Delete a product
-   - **SQL behavior:** `DELETE FROM products WHERE id = $1 RETURNING *` (cascades to `product_details`).
-   - **Not found:** When `rowCount === 0`, returns `404` with `"Product Not found!!"`.
+**Example — Create a product (`POST /api/v1/products`):**
+```json
+{
+  "title": "Apple MacBook Air M3",
+  "sku": "APPLE-MBA-M3-01",
+  "price": 1099.99,
+  "stock": 15,
+  "is_available": true
+}
+```
 
 ### Product Details (`/api/v1/product-details`)
 
-1. **`POST /api/v1/product-details`** — Create 1-to-1 product details
-   - **Required field:** `product_id` (`400` if missing).
-   - **Validation:** First queries `SELECT * FROM products WHERE id = $1`. If `rowCount === 0`, throws `Error("Product does not exist")` (handled as `404`).
-   - **SQL behavior:** Inserts into `product_details` (`description ?? null`, `manufacturer ?? null`, `warranty_months ?? null`) and returns the row via `RETURNING *`.
-   - **Conflict:** Returns `409` if details already exist for that `product_id` (`23505`).
+| Method | Endpoint | Behavior |
+| --- | --- | --- |
+| `POST` | `/api/v1/product-details` | Verifies `product_id` exists in `products` first (returns `404` `"Product does not exist"` if missing), then inserts details. Returns `409` if details already exist for that product. |
+| `GET` | `/api/v1/product-details` | Lists all product details joined with their parent product's `title`, `sku`, and `price`. |
+| `GET` | `/api/v1/product-details/:productId` | Fetches details for a specific `product_id` (`404` if not found). |
 
-2. **`GET /api/v1/product-details`** — List all product details
-   - **SQL behavior:** Joins `product_details` with `products` (`title`, `sku`, `price`) ordered by `pd.id ASC`.
-
-3. **`GET /api/v1/product-details/:productId`** — Get details by `product_id`
-   - **Not found:** Returns `404` with `"Product details not found!!"` when `rowCount === 0`.
+**Example — Add product details (`POST /api/v1/product-details`):**
+```json
+{
+  "product_id": 1,
+  "description": "13.6-inch Liquid Retina display, Apple M3 chip.",
+  "manufacturer": "Apple Inc.",
+  "warranty_months": 12
+}
+```
 
 ---
 
-## Local Setup & Running
+## Getting Started Locally
 
-1. **Install dependencies:**
-   ```bash
-   npm install
-   ```
-2. **Configure environment variables:**  
-   Copy `.env.example` to `.env` and fill in your values:
-   ```env
-   PORT=8000
-   DB_URL=postgresql://<user>:<password>@<endpoint>.neon.tech/<dbname>?sslmode=require
-   JWT_SECRET=your_jwt_secret
-   JWT_REFRESH_SECRET=your_jwt_refresh_secret
-   ```
-3. **Run in development mode (auto-reloads with `node --watch`):**
-   ```bash
-   npm run dev
-   ```
-   *(On Windows PowerShell if `npm.ps1` is restricted, run `npm.cmd run dev` or `node --watch src/server.js`.)*
-4. **Run in production mode:**
-   ```bash
-   npm start
-   ```
+### 1. Install dependencies
+```bash
+npm install
+```
+
+### 2. Set up environment variables
+Copy `.env.example` to `.env` and add your NeonDB connection string:
+```env
+PORT=8000
+DB_URL=postgresql://<user>:<password>@<endpoint>.neon.tech/<dbname>?sslmode=require
+JWT_SECRET=your_jwt_secret
+JWT_REFRESH_SECRET=your_jwt_refresh_secret
+```
+
+### 3. Start the server
+```bash
+# Development (auto-reloads on file changes)
+npm run dev
+
+# Production
+npm start
+```
+
+> **Windows PowerShell tip:** If script execution policy blocks `npm`, run `npm.cmd run dev` or `node --watch src/server.js`.
+
+Once running, the API is available at `http://localhost:8000`.
 
 ---
 
 ## Deploying to Vercel
 
-- `vercel.json` rewrites all incoming paths (`/(.*)`) to `/api/index.js`.
-- `api/index.js` runs `initDB()` once per cold start (`ensureDB()`) and forwards requests to the Express `app`.
-- In your Vercel project's **Settings → Environment Variables**, configure:
-  - `DB_URL` (your NeonDB PostgreSQL connection string)
-  - `JWT_SECRET`
-  - `JWT_REFRESH_SECRET`
+This repository is pre-configured for Vercel out of the box:
+
+1. Push the project to GitHub (or deploy directly with the Vercel CLI).
+2. In your Vercel project dashboard, go to **Settings → Environment Variables** and add:
+   - `DB_URL`
+   - `JWT_SECRET`
+   - `JWT_REFRESH_SECRET`
+3. Deploy—`vercel.json` automatically routes all traffic to `api/index.js`, which initializes the database tables on cold start and delegates requests to Express.
